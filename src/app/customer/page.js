@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useEffect, useState } from "react";
@@ -9,6 +8,7 @@ export default function CustomerPage() {
   const [categories, setCategories] = useState([]);
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [cart, setCart] = useState([]);
+  const [cartLoaded, setCartLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [userId, setUserId] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -18,6 +18,32 @@ export default function CustomerPage() {
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
   const [deliveryArea, setDeliveryArea] = useState("");
+
+  // Load saved cart from Local Storage
+  useEffect(() => {
+    try {
+      const savedCart = JSON.parse(
+        localStorage.getItem("balika-cart") || "[]"
+      );
+
+      setCart(Array.isArray(savedCart) ? savedCart : []);
+    } catch (error) {
+      console.error("Cart loading error:", error);
+      setCart([]);
+    }
+
+    setCartLoaded(true);
+  }, []);
+
+  // Save cart whenever it changes
+  useEffect(() => {
+    if (!cartLoaded) return;
+
+    localStorage.setItem(
+      "balika-cart",
+      JSON.stringify(cart)
+    );
+  }, [cart, cartLoaded]);
 
   useEffect(() => {
     initialize();
@@ -32,10 +58,14 @@ export default function CustomerPage() {
     }
 
     setUserId(data.user.id);
-    setCustomerName(data.user.user_metadata?.full_name || "");
+
+    setCustomerName(
+      data.user.user_metadata?.full_name || ""
+    );
 
     await loadProducts();
     await loadCategories();
+
     setLoading(false);
   }
 
@@ -61,23 +91,24 @@ export default function CustomerPage() {
     setCategories(data || []);
   }
 
+  // Add product to cart
   function addToCart(product) {
     if (Number(product.stock) <= 0) return;
 
     setCart((previous) => {
       const existing = previous.find(
-        (item) => item.id === product.id
+        (item) => String(item.id) === String(product.id)
       );
 
       if (existing) {
-        if (existing.quantity >= Number(product.stock)) {
+        if (Number(existing.quantity) >= Number(product.stock)) {
           alert("Maximum available stock reached!");
           return previous;
         }
 
         return previous.map((item) =>
-          item.id === product.id
-            ? { ...item, quantity: item.quantity + 1 }
+          String(item.id) === String(product.id)
+            ? { ...item, quantity: Number(item.quantity) + 1 }
             : item
         );
       }
@@ -88,13 +119,15 @@ export default function CustomerPage() {
     setMessage("");
   }
 
+  // Update product quantity
   function updateQuantity(id, amount) {
     setCart((previous) =>
       previous
         .map((item) => {
-          if (item.id !== id) return item;
+          if (String(item.id) !== String(id)) return item;
 
-          const newQuantity = item.quantity + amount;
+          const newQuantity =
+            Number(item.quantity) + amount;
 
           if (newQuantity > Number(item.stock)) {
             return item;
@@ -106,25 +139,32 @@ export default function CustomerPage() {
     );
   }
 
+  // Remove product from cart
   function removeFromCart(id) {
     setCart((previous) =>
-      previous.filter((item) => item.id !== id)
+      previous.filter(
+        (item) => String(item.id) !== String(id)
+      )
     );
   }
 
   const totalItems = cart.reduce(
-    (sum, item) => sum + item.quantity,
+    (sum, item) => sum + Number(item.quantity),
     0
   );
 
   const totalAmount = cart.reduce(
-    (sum, item) => sum + Number(item.price) * item.quantity,
+    (sum, item) =>
+      sum + Number(item.price) * Number(item.quantity),
     0
   );
 
   const deliveryCharge =
-    deliveryArea === "inside" ? 90 :
-    deliveryArea === "outside" ? 120 : 0;
+    deliveryArea === "inside"
+      ? 90
+      : deliveryArea === "outside"
+      ? 120
+      : 0;
 
   const grandTotal = totalAmount + deliveryCharge;
 
@@ -136,8 +176,14 @@ export default function CustomerPage() {
             String(product.category_id) === selectedCategory
         );
 
+  // Place customer order
   async function placeOrder(e) {
     e.preventDefault();
+
+    if (!cartLoaded) {
+      setMessage("Please wait. Cart is loading.");
+      return;
+    }
 
     if (!cart.length) {
       setMessage("Your cart is empty!");
@@ -157,31 +203,44 @@ export default function CustomerPage() {
         product_id: item.id,
         name: item.name,
         price: Number(item.price),
-        quantity: item.quantity,
+        quantity: Number(item.quantity),
         image_url: item.image_url,
       }));
 
-      const { error } = await supabase.from("orders").insert({
-        user_id: userId,
-        customer_name: customerName,
-        phone,
-        address: `${deliveryArea === "inside" ? "Inside Dhaka" : "Outside Dhaka"} - ${address}`,
-        items: orderItems,
-        total_amount: grandTotal,
-        payment_method: "COD",
-        status: "Pending",
-      });
+      const { error } = await supabase
+        .from("orders")
+        .insert({
+          user_id: userId,
+          customer_name: customerName,
+          phone,
+          address: `${
+            deliveryArea === "inside"
+              ? "Inside Dhaka"
+              : "Outside Dhaka"
+          } - ${address}`,
+          items: orderItems,
+          total_amount: grandTotal,
+          payment_method: "COD",
+          status: "Pending",
+        });
 
       if (error) throw error;
 
       setCart([]);
+      localStorage.removeItem("balika-cart");
+
       setPhone("");
       setAddress("");
+      setDeliveryArea("");
+
       setMessage(
         "Order placed successfully! Payment method: Cash on Delivery."
       );
 
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      window.scrollTo({
+        top: 0,
+        behavior: "smooth",
+      });
     } catch (error) {
       setMessage("Order failed: " + error.message);
     } finally {
@@ -194,16 +253,20 @@ export default function CustomerPage() {
     window.location.href = "/login";
   }
 
-  if (loading) {
+  if (loading || !cartLoaded) {
     return (
       <main className="min-h-screen flex items-center justify-center bg-[#faf7f2]">
-        Loading BALIKA...
+        <p className="text-[#b08d57] text-lg">
+          Loading BALIKA...
+        </p>
       </main>
     );
   }
 
   return (
     <main className="min-h-screen bg-[#faf7f2]">
+
+      {/* Navbar */}
       <header className="bg-white shadow-sm px-6 py-5 flex justify-between items-center">
         <h1 className="text-3xl font-bold text-[#b08d57]">
           BALIKA
@@ -223,15 +286,18 @@ export default function CustomerPage() {
         </div>
       </header>
 
+      {/* Hero Section */}
       <section className="text-center py-14 px-4">
         <h2 className="text-4xl font-bold text-gray-800">
           Discover Your Elegance
         </h2>
+
         <p className="text-gray-600 mt-3">
           Beautiful Jewellery for Every Occasion
         </p>
       </section>
 
+      {/* Messages */}
       {message && (
         <div className="max-w-7xl mx-auto px-5 mb-6">
           <p className="bg-white border border-[#b08d57] text-[#8a6a3c] p-4 rounded-lg">
@@ -240,11 +306,13 @@ export default function CustomerPage() {
         </div>
       )}
 
+      {/* Product Collection */}
       <section className="max-w-7xl mx-auto px-5 pb-12">
         <h2 className="text-2xl font-bold mb-6">
           Our Collection
         </h2>
 
+        {/* Categories */}
         <div className="flex flex-wrap gap-3 mb-8">
           <button
             onClick={() => setSelectedCategory("All")}
@@ -274,6 +342,7 @@ export default function CustomerPage() {
           ))}
         </div>
 
+        {/* Products */}
         {filteredProducts.length === 0 ? (
           <p>No products found.</p>
         ) : (
@@ -330,6 +399,7 @@ export default function CustomerPage() {
         )}
       </section>
 
+      {/* Shopping Cart */}
       <section
         id="cart"
         className="max-w-4xl mx-auto px-5 py-12"
@@ -363,6 +433,7 @@ export default function CustomerPage() {
                       <h3 className="font-semibold">
                         {item.name}
                       </h3>
+
                       <p className="text-[#b08d57]">
                         ৳{Number(item.price).toLocaleString("en-BD")}
                       </p>
@@ -400,9 +471,16 @@ export default function CustomerPage() {
                 <p className="text-gray-600">
                   Product Subtotal: ৳{totalAmount.toLocaleString("en-BD")}
                 </p>
+
                 <p className="text-gray-600">
-                  Delivery Charge: {deliveryArea === "inside" ? "৳90" : deliveryArea === "outside" ? "৳120" : "Select location"}
+                  Delivery Charge:{" "}
+                  {deliveryArea === "inside"
+                    ? "৳90"
+                    : deliveryArea === "outside"
+                    ? "৳120"
+                    : "Select location"}
                 </p>
+
                 <p className="text-2xl font-bold text-[#b08d57]">
                   Grand Total: ৳{grandTotal.toLocaleString("en-BD")}
                 </p>
@@ -412,6 +490,7 @@ export default function CustomerPage() {
         </div>
       </section>
 
+      {/* Checkout */}
       <section className="max-w-4xl mx-auto px-5 pb-16">
         <div className="bg-white rounded-2xl shadow-sm p-6 md:p-8">
           <h2 className="text-2xl font-bold mb-2">
@@ -423,10 +502,12 @@ export default function CustomerPage() {
           </p>
 
           <form onSubmit={placeOrder} className="space-y-5">
+
             <div>
               <label className="block mb-2 font-medium">
                 Customer Name
               </label>
+
               <input
                 type="text"
                 value={customerName}
@@ -441,6 +522,7 @@ export default function CustomerPage() {
               <label className="block mb-2 font-medium">
                 Phone Number
               </label>
+
               <input
                 type="tel"
                 value={phone}
@@ -455,6 +537,7 @@ export default function CustomerPage() {
               <label className="block mb-2 font-medium">
                 Delivery Address
               </label>
+
               <textarea
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
@@ -469,15 +552,24 @@ export default function CustomerPage() {
               <label className="block font-semibold mb-2">
                 Delivery Location
               </label>
+
               <select
                 value={deliveryArea}
                 onChange={(e) => setDeliveryArea(e.target.value)}
                 required
                 className="w-full border rounded-lg p-3 bg-white"
               >
-                <option value="">Select Delivery Location</option>
-                <option value="inside">Inside Dhaka - ৳90</option>
-                <option value="outside">Outside Dhaka - ৳120</option>
+                <option value="">
+                  Select Delivery Location
+                </option>
+
+                <option value="inside">
+                  Inside Dhaka - ৳90
+                </option>
+
+                <option value="outside">
+                  Outside Dhaka - ৳120
+                </option>
               </select>
             </div>
 
@@ -485,6 +577,7 @@ export default function CustomerPage() {
               <p className="font-semibold">
                 Payment Method: Cash on Delivery
               </p>
+
               <p className="text-sm text-gray-600 mt-1">
                 Pay when your jewellery is delivered.
               </p>
@@ -503,6 +596,7 @@ export default function CustomerPage() {
         </div>
       </section>
 
+      {/* Footer */}
       <footer className="bg-white text-center py-6 text-gray-500">
         © 2026 BALIKA. All Rights Reserved.
       </footer>
